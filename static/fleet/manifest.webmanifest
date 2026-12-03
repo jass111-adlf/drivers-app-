@@ -1,0 +1,14 @@
+{
+  "id": "/driver/",
+  "name": "Fleet Dispatch Driver",
+  "short_name": "Fleet Dispatch",
+  "start_url": "/driver/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f3f6fb",
+  "theme_color": "#13243d",
+  "icons": [
+    {"src": "/static/fleet/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "/static/fleet/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}
+  ]
+}

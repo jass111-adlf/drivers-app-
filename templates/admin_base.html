@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block body_class %}admin-body{% endblock %}
+{% block body %}
+<div class="workspace">
+  <aside class="sidebar">
+    <a class="brand" href="{% url 'dashboard' %}"><span class="brand-mark" aria-hidden="true"></span><span>Fleet Dispatch</span></a>
+    <nav class="side-nav" aria-label="Administration">
+      {% with page=request.resolver_match.url_name %}
+      <a href="{% url 'dashboard' %}" {% if page == 'dashboard' or route %}aria-current="page"{% endif %}><span class="nav-icon overview-icon" aria-hidden="true"></span>Overview</a>
+      <a href="{% url 'accounts' %}" {% if page == 'accounts' or page == 'account-edit' or page == 'account-new' %}aria-current="page"{% endif %}><span class="nav-icon people-icon" aria-hidden="true"></span>Accounts</a>
+      <a href="{% url 'vans' %}" {% if page == 'vans' or page == 'van-edit' or page == 'van-new' %}aria-current="page"{% endif %}><span class="nav-icon van-icon" aria-hidden="true"></span>Vans</a>
+      <a href="{% url 'audit' %}" {% if page == 'audit' %}aria-current="page"{% endif %}><span class="nav-icon audit-icon" aria-hidden="true"></span>Audit log</a>
+      {% endwith %}
+    </nav>
+    <div class="side-footer">
+      <div class="account-summary"><span class="avatar sidebar-avatar" aria-hidden="true">{{ request.user.label|first|upper }}</span><span><strong>{{ request.user.label }}</strong><small>Administrator</small></span></div>
+      <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="sidebar-signout" type="submit">Sign out</button></form>
+    </div>
+  </aside>
+  <main class="main-content" id="main-content">
+    {% include "messages.html" %}
+    {% block content %}{% endblock %}
+  </main>
+</div>
+{% endblock %}

@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Driver · Fleet Dispatch{% endblock %}
+{% block body_class %}driver-body{% endblock %}
+{% block head %}
+<link rel="manifest" href="{% static 'fleet/manifest.webmanifest' %}">
+<link rel="apple-touch-icon" href="{% static 'fleet/icon-192.png' %}">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<script type="module" src="{% static 'fleet/driver.js' %}"></script>
+{% endblock %}
+{% block body %}
+<header class="driver-header">
+  <div class="driver-header-inner">
+    <a class="driver-brand" href="/driver/"><span class="brand-mark" aria-hidden="true"></span>Fleet Dispatch</a>
+    <form action="/logout/" method="post" id="driver-logout" hidden>
+      <input type="hidden" name="csrfmiddlewaretoken" id="driver-csrf">
+      <button type="submit" class="driver-signout">Sign out</button>
+    </form>
+  </div>
+</header>
+<main class="driver-main">
+  <div id="driver-alert" class="notice notice-neutral" role="status">Loading your assignment…</div>
+  <div id="sync-notice" class="notice notice-warning" role="status" hidden></div>
+  <section id="today-panel" aria-label="Assigned routes"></section>
+  <section id="uploads-panel" aria-label="Photo uploads" hidden>
+    <header class="queue-header">
+      <div><h1>Uploads</h1><p id="queue-summary" class="muted">Photos awaiting server verification</p></div>
+      <button type="button" class="button secondary" id="retry-uploads" disabled>Retry uploads</button>
+    </header>
+    <p id="queue-storage" class="muted storage-status" hidden></p>
+    <div id="queue-rows" class="queue-rows"></div>
+  </section>
+  <noscript><p class="notice notice-warning">Enable JavaScript to capture and track photos.</p></noscript>
+</main>
+<nav class="driver-nav" id="driver-nav" aria-label="Driver workspace" hidden>
+  <button type="button" id="show-today" aria-pressed="true"><span class="nav-icon overview-icon" aria-hidden="true"></span>Today</button>
+  <button type="button" id="show-uploads" aria-pressed="false"><span class="nav-icon audit-icon" aria-hidden="true"></span>Uploads <span id="upload-badge" class="nav-badge" hidden></span></button>
+</nav>
+{% endblock %}

@@ -1,0 +1,15 @@
+{% load static %}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#13243d">
+  <title>{% block title %}Fleet Dispatch{% endblock %}</title>
+  <link rel="icon" href="{% static 'fleet/icon-192.png' %}">
+  <link rel="stylesheet" href="{% static 'fleet/styles.css' %}">
+  {% block head %}{% endblock %}
+</head>
+<body class="{% block body_class %}{% endblock %}">
+  {% block body %}{% endblock %}
+</body>
+</html>

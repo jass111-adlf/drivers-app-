@@ -1,0 +1,36 @@
+{% extends "admin_base.html" %}
+{% block title %}{{ route.name }} · Fleet Dispatch{% endblock %}
+{% block content %}
+<a class="back-link" href="{% url 'dashboard' %}?date={{ shift.service_date|date:'Y-m-d' }}">‹ Daily operations</a>
+<header class="page-header detail-heading">
+  <div><h1>{{ route.name }}</h1><p>{{ shift.service_date|date:"l, j F Y" }} · {{ shift.driver.label }} · {{ shift.van.code }}</p></div>
+  <div class="inline-actions">
+    <a class="button secondary" href="{% url 'edit-route' route.id %}">Edit route</a>
+    <a class="button secondary" href="{% url 'reassign' route.id %}">Reassign</a>
+    {% if route.submitted_at %}<a class="button primary" href="{% url 'reopen' route.id %}">Reopen route</a>{% endif %}
+  </div>
+</header>
+<section class="metrics detail-metrics" aria-label="Route totals">
+  <article class="metric"><span class="metric-label">Drops complete</span><strong>{{ summary.complete }}<span> / {{ summary.total }}</span></strong></article>
+  <article class="metric"><span class="metric-label">Verified photos</span><strong>{{ summary.verified }}</strong></article>
+  <article class="metric"><span class="metric-label">Route status</span><strong class="detail-status">{% if summary.submitted %}Submitted{% elif summary.ready %}Ready to submit{% elif summary.status == 'in-progress' %}In progress{% else %}Scheduled{% endif %}</strong></article>
+</section>
+<div class="detail-grid">
+  <section class="panel proofs">
+    <div class="panel-header"><div><h2>Evidence</h2><p>Expires {{ shift.expires_at|date:"j M Y, H:i T" }}</p></div></div>
+    {% for section in sections %}
+    <details class="proof-group" {% if section.expanded %}open{% endif %}>
+      <summary><strong>{{ section.title }}</strong><span class="pill {% if section.counts.verified >= section.required %}submitted{% else %}scheduled{% endif %}">{{ section.counts.verified }} / {{ section.required }} required</span></summary>
+      {% include "photo_cards.html" with photos=section.items %}
+    </details>
+    {% endfor %}
+    {% if superseded %}<details class="proof-group"><summary><strong>Earlier vehicle inspections</strong><span class="muted">{{ superseded|length }} photos or attempts</span></summary>{% include "photo_cards.html" with photos=superseded %}</details>{% endif %}
+  </section>
+  <div class="detail-side">
+    {% if route.instructions %}<section class="panel side-section"><h2>Driver instructions</h2><p>{{ route.instructions|linebreaksbr }}</p></section>{% endif %}
+    <section class="panel side-section"><h2>Assignment activity</h2>
+      {% for event in events %}<div class="activity"><strong>{{ event.action }}</strong><p>{{ event.detail }}</p><small>{{ event.actor.label|default:"System" }} · {{ event.created_at|date:"j M, H:i" }}</small></div>{% empty %}<p>No activity recorded.</p>{% endfor %}
+    </section>
+  </div>
+</div>
+{% endblock %}

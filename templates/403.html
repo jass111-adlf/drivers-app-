@@ -1,0 +1,4 @@
+{% extends "base.html" %}
+{% block title %}Access denied · Fleet Dispatch{% endblock %}
+{% block body_class %}login-body{% endblock %}
+{% block body %}<main class="login-card error-card"><h1>Access denied</h1><p>{{ detail|default:"Your account does not have access to this page." }}</p><a class="button primary" href="{% url 'home' %}">Return to workspace</a></main>{% endblock %}

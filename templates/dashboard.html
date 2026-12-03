@@ -1,0 +1,68 @@
+{% extends "admin_base.html" %}
+{% block title %}Operations · Fleet Dispatch{% endblock %}
+{% block content %}
+<header class="page-header">
+  <div><h1>Daily operations</h1><p>{{ day|date:"l, j F Y" }}</p></div>
+  <a class="button primary" href="{% url 'assign' %}"><span aria-hidden="true">+</span> New assignment</a>
+</header>
+<section class="metrics" aria-label="Daily totals">
+  <article class="metric"><span class="metric-label">Assigned vans</span><strong>{{ shift_count }}</strong><small>{{ route_count }} route{{ route_count|pluralize }}</small></article>
+  <article class="metric"><span class="metric-label">Drops complete</span><strong>{{ stops_complete }}<span> / {{ stops_total }}</span></strong><small>With verified delivery proof</small></article>
+  <article class="metric"><span class="metric-label">Routes submitted</span><strong>{{ submitted }}<span> / {{ route_count }}</span></strong><small>Delivery and inspections complete</small></article>
+  <article class="metric metric-review"><span class="metric-label">Uploads to review</span><strong>{{ pending_photos|add:failed_photos }}</strong><small>{{ pending_photos }} pending · {{ failed_photos }} need{{ failed_photos|pluralize:"s," }} attention</small></article>
+</section>
+<form class="filters panel" method="get" action="{% url 'dashboard' %}" aria-label="Filter assignments">
+  <div class="filter-top">
+    <div class="date-field">
+      <label for="date-filter">Assignment date</label>
+      <div class="date-picker">
+        <a class="icon-button" href="?date={{ previous_day|date:'Y-m-d' }}" aria-label="Previous day">‹</a>
+        <input id="date-filter" name="date" type="date" value="{{ day|date:'Y-m-d' }}">
+        <a class="icon-button" href="?date={{ next_day|date:'Y-m-d' }}" aria-label="Next day">›</a>
+      </div>
+    </div>
+    <div class="field"><label for="driver-filter">Driver</label><select id="driver-filter" name="driver"><option value="">All drivers</option>{% for driver in drivers %}<option value="{{ driver.id }}" {% if filters.driver == driver.id|stringformat:"s" %}selected{% endif %}>{{ driver.label }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="van-filter">Van</label><select id="van-filter" name="van"><option value="">All vans</option>{% for van in vans %}<option value="{{ van.id }}" {% if filters.van == van.id|stringformat:"s" %}selected{% endif %}>{{ van.code }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="status-filter">Completion</label><select id="status-filter" name="status"><option value="">Any status</option>{% for value, label in status_choices.items %}<option value="{{ value }}" {% if filters.status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+  </div>
+  <div class="filter-bottom">
+    <div class="field"><label for="route-filter">Route</label><input name="route" id="route-filter" type="search" placeholder="Route name" value="{{ filters.route }}"></div>
+    <div class="field"><label for="stop-filter">Drop</label><input name="stop" id="stop-filter" type="search" placeholder="Drop number or name" value="{{ filters.stop }}"></div>
+    <div class="field"><label for="upload-filter">Upload status</label><select id="upload-filter" name="upload"><option value="">Any upload status</option>{% for value, label in upload_choices.items %}<option value="{{ value }}" {% if filters.upload == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+    <div class="filter-actions"><a href="{% url 'dashboard' %}?date={{ day|date:'Y-m-d' }}" class="button secondary">Reset</a><button type="submit" class="button primary">Apply filters</button></div>
+  </div>
+</form>
+<div class="operations-grid">
+  <section class="panel assignment-panel">
+    <div class="panel-header"><div><h2>Assignments</h2><p>{{ rows|length }} of {{ route_count }} routes</p></div><a class="text-link" href="?date={{ tomorrow|date:'Y-m-d' }}">Tomorrow</a></div>
+    <div class="table-scroll"><table>
+      <thead><tr><th scope="col">Route</th><th scope="col">Driver and van</th><th scope="col">Drops</th><th scope="col">Status</th><th scope="col">Uploads</th></tr></thead>
+      <tbody>
+      {% for row in rows %}
+        <tr>
+          <td><a class="row-link" href="{% url 'route-detail' row.id %}">{{ row.name }}</a></td>
+          <td><div class="person"><span class="avatar" aria-hidden="true">{{ row.route.shift.driver.first_name|first|upper }}{{ row.route.shift.driver.last_name|first|upper }}</span><span><strong>{{ row.route.shift.driver.label }}</strong><small>{{ row.route.shift.van.code }}</small></span></div></td>
+          <td><span class="drop-number">{{ row.complete }}/{{ row.total }}</span><progress value="{{ row.complete }}" max="{{ row.total }}" aria-label="Drops complete"></progress></td>
+          <td><span class="pill {{ row.status }}">{{ row.status_label }}</span></td>
+          <td>{% if row.failed or row.missing %}<span class="upload-text danger-text">Needs review</span>{% elif row.pending %}<span class="upload-text warn-text">{{ row.pending }} pending</span>{% elif row.ready %}<span class="upload-text good-text">Verified</span>{% else %}<span class="muted">{{ row.verified }} verified</span>{% endif %}</td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="5" class="empty-cell">{% if route_count %}No assignments match these filters.{% else %}No assignments for this date.{% endif %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+  </section>
+  <aside class="panel evidence-panel">
+    <div class="panel-header"><div><h2>Vehicle inspections</h2><p>{{ shift_count }} assignments</p></div></div>
+    <div class="evidence-stat">
+      <div class="stat-title"><strong>Start of shift</strong><span>{{ start_ready }} / {{ shift_count }}</span></div>
+      <progress value="{{ start_ready }}" max="{{ shift_count|default:1 }}" aria-label="Start inspections complete"></progress>
+    </div>
+    <div class="evidence-stat">
+      <div class="stat-title"><strong>End of shift</strong><span>{{ end_ready }} / {{ shift_count }}</span></div>
+      <progress value="{{ end_ready }}" max="{{ shift_count|default:1 }}" aria-label="End inspections complete"></progress>
+    </div>
+    <div class="evidence-total"><strong>{{ verified_photos }}</strong><span>Verified photos on this date</span></div>
+  </aside>
+</div>
+{% endblock %}
