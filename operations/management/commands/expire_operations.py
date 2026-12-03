@@ -40,10 +40,11 @@ class Command(BaseCommand):
     def expire(self, apply):
         now = timezone.now()
         eligible = Shift.objects.filter(expires_at__lte=now)
-        account_audit = Audit.objects.filter(shift__isnull=True, expires_at__lte=now)
+        expired_audit = Audit.objects.filter(expires_at__lte=now)
         if not apply:
-            self.stdout.write(f"Eligible for deletion: {eligible.count()} assignments and {account_audit.count()} account or van audit entries.")
+            self.stdout.write(f"Eligible for deletion: {eligible.count()} assignments and {expired_audit.count()} audit entries.")
             return
+        expired_audit.delete()
         ids = list(eligible.order_by("expires_at").values_list("id", flat=True))
         store = evidence_store()
         failures = 0
@@ -68,7 +69,6 @@ class Command(BaseCommand):
             except StorageUnavailable:
                 failures += 1
                 logger.warning("Retention deletion failed for assignment %s. The records will be retried.", pk)
-        account_audit.delete()
         LoginWindow.objects.filter(opens_at__lt=now - timedelta(days=1)).delete()
         Session.objects.filter(expire_date__lte=now).delete()
         if removed:

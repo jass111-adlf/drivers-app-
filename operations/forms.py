@@ -6,7 +6,7 @@ from django.contrib.auth.password_validation import validate_password
 from django.utils import timezone
 
 from .domain import expiration_for
-from .models import Account, Route, Van
+from .models import Account, Van
 
 
 class LoginForm(forms.Form):
@@ -82,11 +82,6 @@ class AssignmentForm(forms.Form):
     van = VanChoice(queryset=Van.objects.none())
     name = forms.CharField(max_length=80, label="Route name")
     drop_count = forms.IntegerField(min_value=1, max_value=250, label="Number of drops", initial=20)
-    instructions = forms.CharField(max_length=2000, required=False, widget=forms.Textarea(attrs={"rows": 3}))
-    stops = forms.CharField(
-        max_length=30300, required=False, label="Drop labels", widget=forms.Textarea(attrs={"rows": 3}),
-        help_text="Optional. Enter one label per line, in delivery order. Any remaining drops get numbered labels.",
-    )
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -101,21 +96,14 @@ class AssignmentForm(forms.Form):
             raise forms.ValidationError("That date is outside the retention window.")
         return day
 
-    def clean(self):
-        cleaned = super().clean()
-        labels = [line.strip() for line in cleaned.get("stops", "").splitlines() if line.strip()]
-        if any(len(label) > 120 for label in labels):
-            self.add_error("stops", "Use 120 characters or fewer for each drop label.")
-        if cleaned.get("drop_count") and len(labels) > cleaned["drop_count"]:
-            self.add_error("stops", "There are more labels than assigned drops.")
-        cleaned["labels"] = labels
-        return cleaned
 
-
-class ReassignForm(forms.Form):
-    driver = DriverChoice(queryset=Account.objects.none())
-    van = VanChoice(queryset=Van.objects.none())
-    reason = forms.CharField(max_length=250, widget=forms.Textarea(attrs={"rows": 3}))
+class RouteUpdateForm(forms.Form):
+    drop_count = forms.IntegerField(
+        min_value=1, max_value=250, label="Number of drops",
+        help_text="Reducing the count removes the highest numbered drops. Their uploaded proof stays available until retention ends.",
+    )
+    driver = DriverChoice(queryset=Account.objects.none(), label="Driver")
+    van = VanChoice(queryset=Van.objects.none(), label="Van")
 
     def __init__(self, *args, shift, **kwargs):
         super().__init__(*args, **kwargs)
@@ -127,18 +115,3 @@ class ReassignForm(forms.Form):
 
 class ReasonForm(forms.Form):
     reason = forms.CharField(max_length=250, widget=forms.Textarea(attrs={"rows": 3}))
-
-
-class RouteDetailsForm(forms.ModelForm):
-    class Meta:
-        model = Route
-        fields = ("name", "instructions")
-        labels = {"name": "Route name"}
-        widgets = {"instructions": forms.Textarea(attrs={"rows": 4, "maxlength": 2000})}
-        help_texts = {"instructions": "Visible to the assigned driver."}
-
-    def clean_instructions(self):
-        value = self.cleaned_data["instructions"]
-        if len(value) > 2000:
-            raise forms.ValidationError("Use 2,000 characters or fewer.")
-        return value

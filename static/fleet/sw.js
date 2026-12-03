@@ -1,4 +1,4 @@
-const CACHE = "fleet-driver-v3";
+const CACHE = "fleet-driver-v4";
 const SHELL = "/driver/shell/";
 const ASSETS = [
   "/static/fleet/styles.css", "/static/fleet/driver.js", "/static/fleet/queue.js", "/static/fleet/driver-view.js",

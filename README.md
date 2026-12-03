@@ -4,15 +4,17 @@ Fleet Dispatch gives dispatchers a desktop workspace and drivers a mobile PWA. D
 
 ## Assignment and evidence rules
 
-- An assignment ties one van to one driver for a date. The same assignment can have several routes. Each route has its own numbered drops and instructions. The routes share their start and end inspections.
-- A drop requires two verified photos and accepts up to three. Each vehicle inspection requires five. All required evidence and registered uploads for the route must be verified before submission.
-- Switching drivers preserves verified evidence and closes old pending attempts. Switching vans preserves delivery evidence, requires new vehicle inspections, and reopens any submitted routes in the assignment. Earlier inspection photos remain available to administrators during retention.
+- An assignment ties a driver and van to a date. Routes with the same driver and van share their start and end inspections. Drops are identified by serial number.
+- A drop requires at least two verified photos and accepts up to five. Each vehicle inspection requires five. All required evidence and registered uploads for the route must be verified before submission.
+- Use **Update route** to change the drop count, driver, or van on that route. Removing drops deletes the highest numbered stops from the route and keeps their uploaded photos under **Removed drops**. Delivery proofs follow the route. Vehicle photos stay associated with the van inspected. A submitted route reopens if the change leaves required proof outstanding.
 - Deactivation removes sign-in access and future assignment eligibility. Existing records keep their account and van references while those records are retained.
 - The day status checks every assigned route and rechecks the backing objects. A photo captured while disconnected appears on the driver's device immediately. It becomes visible to administrators as an upload attempt once the device registers it with the backend.
+- Administrators see **Unattempted** before any upload is registered, **Attempted** for pending, failed, or incomplete proof, and **Submitted** once the required proof is verified.
+- **Download day** saves a ZIP for the selected date across all assignments. Each route has numbered drop folders and vehicle inspection folders. Removed drop proofs and earlier inspections have their own folders. If a verified photo cannot be read, the ZIP lists it in `download-issues.txt`.
 
 ## Retention
 
-An assignment expires 48 elapsed hours after midnight at the end of its assignment date in the configured operations time zone. Its routes, drops, upload records, photos, and audit entries are hidden at the deadline. A retention worker removes the objects, verifies deletion, and then deletes the relational records. It keeps the references for a retry if storage deletion fails. Account and van audit entries use their own event date. Account and van master records remain available.
+An assignment expires 48 elapsed hours after midnight at the end of its assignment date in the configured operations time zone. Its routes, drops, upload records, photos, and audit entries are hidden at the deadline. A retention worker removes the objects, verifies deletion, and then deletes the relational records. It keeps the evidence references for a retry if storage deletion fails. Audit activity is visible until the same 48-hour deadline, including when evidence cleanup needs a retry. Account and van audit entries use their own event date. Account and van master records remain available.
 
 The end-of-day clock can retain parts of three operating days at once. At the specified average of 2.7 GB per day, allow approximately 8.1 GB at the daily peak, plus margin for variations and cleanup retries.
 

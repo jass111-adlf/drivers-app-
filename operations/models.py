@@ -3,6 +3,12 @@ from django.db import models
 from django.db.models.functions import Lower
 
 
+class UploadStatus(models.TextChoices):
+    UNATTEMPTED = "unattempted", "Unattempted"
+    ATTEMPTED = "attempted", "Attempted"
+    SUBMITTED = "submitted", "Submitted"
+
+
 class Account(AbstractUser):
     class Role(models.TextChoices):
         ADMIN = "admin", "Administrator"
@@ -37,8 +43,7 @@ class Shift(models.Model):
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(fields=["service_date", "driver"], name="one_shift_per_driver_day"),
-            models.UniqueConstraint(fields=["service_date", "van"], name="one_shift_per_van_day"),
+            models.UniqueConstraint(fields=["service_date", "driver", "van"], name="unique_shift_driver_van_day"),
         ]
 
 
@@ -63,6 +68,15 @@ class Stop(models.Model):
         constraints = [models.UniqueConstraint(fields=["route", "position"], name="unique_stop_position")]
 
 
+class RouteInspectionArchive(models.Model):
+    route = models.ForeignKey(Route, on_delete=models.CASCADE, related_name="inspection_archive")
+    shift = models.ForeignKey(Shift, on_delete=models.CASCADE)
+    captured_through = models.DateTimeField()
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["route", "shift"], name="unique_archived_route_shift")]
+
+
 class Photo(models.Model):
     class Kind(models.TextChoices):
         START = "start", "Start inspection"
@@ -80,6 +94,9 @@ class Photo(models.Model):
     id = models.UUIDField(primary_key=True)
     shift = models.ForeignKey(Shift, on_delete=models.CASCADE, related_name="photos")
     stop = models.ForeignKey(Stop, on_delete=models.CASCADE, null=True, blank=True, related_name="photos")
+    removed_from = models.ForeignKey(Route, on_delete=models.CASCADE, null=True, blank=True, related_name="removed_stop_photos")
+    removed_position = models.PositiveSmallIntegerField(null=True, blank=True)
+    storage_shift_id = models.PositiveBigIntegerField(null=True, blank=True)
     van = models.ForeignKey(Van, on_delete=models.PROTECT)
     uploader = models.ForeignKey(Account, on_delete=models.PROTECT)
     kind = models.CharField(max_length=8, choices=Kind)
@@ -96,8 +113,12 @@ class Photo(models.Model):
         constraints = [
             models.CheckConstraint(
                 condition=(
-                    models.Q(kind="delivery", stop__isnull=False, inspection_revision=0)
-                    | models.Q(kind__in=["start", "end"], stop__isnull=True, inspection_revision__gt=0)
+                    models.Q(kind="delivery", stop__isnull=False, inspection_revision=0,
+                             removed_from__isnull=True, removed_position__isnull=True)
+                    | models.Q(kind="delivery", stop__isnull=True, inspection_revision=0,
+                               removed_from__isnull=False, removed_position__isnull=False, removed_position__gt=0)
+                    | models.Q(kind__in=["start", "end"], stop__isnull=True, inspection_revision__gt=0,
+                               removed_from__isnull=True, removed_position__isnull=True)
                 ),
                 name="photo_target_matches_kind",
             ),
@@ -105,7 +126,11 @@ class Photo(models.Model):
 
     @property
     def object_key(self):
-        return f"evidence/{self.shift_id}/{self.pk}.jpg"
+        return f"evidence/{self.storage_shift_id or self.shift_id}/{self.pk}.jpg"
+
+    @property
+    def upload_status(self):
+        return UploadStatus.SUBMITTED if self.state == self.State.VERIFIED else UploadStatus.ATTEMPTED
 
 
 class Audit(models.Model):

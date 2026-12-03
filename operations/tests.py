@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from uuid import uuid4
+from zipfile import ZipFile
 
 from django.core.management import call_command
 from django.core.management.base import CommandError
@@ -123,7 +124,7 @@ class FleetWorkflowTest(TestCase):
         photo.refresh_from_db()
         self.assertEqual(photo.state, Photo.State.MISSING)
 
-    def test_reopening_and_reassigning_a_van_requires_new_inspections(self):
+    def test_reopening_and_updating_a_van_requires_new_inspections(self):
         data = self.store("start")
         self.store()
         Route.objects.filter(pk=self.route.pk).update(submitted_at=timezone.now())
@@ -133,8 +134,8 @@ class FleetWorkflowTest(TestCase):
         self.assertFalse(Audit.objects.filter(action="Route reopened").exists())
         self.assertEqual(self.client.post(reopen, {"reason": "Correct an inspection."}).status_code, 302)
         self.assertTrue(Audit.objects.filter(action="Route reopened").exists())
-        self.assertEqual(self.client.post(f"/operations/routes/{self.route.pk}/reassign/", {
-            "driver": self.driver.pk, "van": self.other_van.pk, "reason": "Vehicle maintenance.",
+        self.assertEqual(self.client.post(f"/operations/routes/{self.route.pk}/update/", {
+            "driver": self.driver.pk, "van": self.other_van.pk, "drop_count": 1,
         }).status_code, 302)
         self.client.force_login(self.driver)
         overview = self.client.get("/api/driver/day/").json()["assignments"][0]
@@ -158,6 +159,7 @@ class FleetWorkflowTest(TestCase):
                 call_command("expire_operations", "--apply")
         self.assertTrue(Shift.objects.filter(pk=self.shift.pk).exists())
         self.assertTrue(LocalEvidence().verified(photo))
+        self.assertFalse(Audit.objects.filter(shift=self.shift).exists())
         call_command("expire_operations", "--apply")
         self.assertFalse(Shift.objects.filter(pk=self.shift.pk).exists())
         self.assertFalse(Audit.objects.filter(shift_id=self.shift.pk).exists())
@@ -187,12 +189,12 @@ class FleetWorkflowTest(TestCase):
         tomorrow = timezone.localdate() + timedelta(days=1)
         assignment = {
             "service_date": tomorrow.isoformat(), "driver": driver.pk, "van": van.pk,
-            "name": "Morning deliveries", "drop_count": 2, "instructions": "Use the receiving door.",
-            "stops": "Morning Market",
+            "name": "Morning deliveries", "drop_count": 2,
         }
         self.assertEqual(self.client.post("/operations/assign/", assignment).status_code, 302)
         route = Route.objects.get(name="Morning deliveries")
-        self.assertEqual(list(route.stops.values_list("label", flat=True)), ["Morning Market", "Drop 02"])
+        self.assertEqual(list(route.stops.values_list("position", flat=True)), [1, 2])
+        self.assertEqual(route.instructions, "")
         self.assertEqual(route.shift.expires_at, expiration_for(tomorrow))
         conflict = {**assignment, "name": "Conflict route", "van": self.other_van.pk}
         self.assertContains(self.client.post("/operations/assign/", conflict), "already has a different assignment")
@@ -204,3 +206,146 @@ class FleetWorkflowTest(TestCase):
             "username": driver.username, "first_name": "Created", "last_name": "Driver", "role": Account.Role.DRIVER,
         }).status_code, 302)
         self.assertEqual(driver_browser.get("/api/driver/day/").status_code, 401)
+
+    def test_admin_pages_and_upload_classes(self):
+        Route.objects.filter(pk=self.route.pk).update(instructions="Legacy receiver instructions")
+        self.client.force_login(self.admin)
+        dashboard = self.client.get("/operations/")
+        self.assertNotContains(dashboard, "Vehicle inspections")
+        self.assertContains(dashboard, "upload-unattempted")
+        self.assertContains(dashboard, "Download day")
+        self.assertNotContains(self.client.get("/operations/?upload=attempted"), self.route.name)
+        detail = self.client.get(f"/operations/routes/{self.route.pk}/")
+        self.assertContains(detail, "Drop 01")
+        self.assertContains(detail, "Update route")
+        for text in ("Central Market", "Legacy receiver instructions", "Assignment activity", "Edit route", "Reassign"):
+            self.assertNotContains(detail, text)
+        assign = self.client.get("/operations/assign/")
+        self.assertEqual(list(assign.context["form"].fields), ["service_date", "driver", "van", "name", "drop_count"])
+        update = self.client.get(f"/operations/routes/{self.route.pk}/update/")
+        self.assertEqual(list(update.context["form"].fields), ["drop_count", "driver", "van"])
+        self.client.force_login(self.driver)
+        self.assertEqual(self.register(self.metadata()).status_code, 201)
+        self.client.force_login(self.admin)
+        attempted = self.client.get("/operations/?upload=attempted")
+        self.assertContains(attempted, self.route.name)
+        self.assertContains(attempted, "upload-attempted")
+
+    def test_drop_allows_five_verified_photos_and_reserves_the_last_place(self):
+        day = self.client.get("/api/driver/day/").json()
+        self.assertEqual(day["required"]["delivery"], 2)
+        self.assertEqual(day["maximum"]["delivery"], 5)
+        for _ in range(4):
+            self.store()
+        fifth = self.metadata()
+        self.assertEqual(self.register(fifth).status_code, 201)
+        self.assertEqual(self.register(self.metadata()).json()["code"], "limit")
+        self.assertEqual(self.upload(fifth).status_code, 200)
+        self.assertEqual(self.register(self.metadata()).json()["code"], "limit")
+        self.assertEqual(Photo.objects.filter(stop=self.stop, state=Photo.State.VERIFIED).count(), 5)
+
+    def test_reducing_drops_preserves_proof_in_the_day_download(self):
+        removed = Stop.objects.create(route=self.route, position=2, label="Legacy point")
+        another = Route.objects.create(shift=self.shift, name="Also on this date")
+        Stop.objects.create(route=another, position=1, label="Other location")
+        evidence = self.store(stop=removed)
+        pending = self.metadata(stop=removed)
+        self.assertEqual(self.register(pending).status_code, 201)
+        photo = Photo.objects.get(pk=evidence["id"])
+        key = photo.object_key
+
+        self.assertEqual(self.client.get("/operations/download/").status_code, 403)
+        self.client.force_login(self.admin)
+        change = self.client.post(f"/operations/routes/{self.route.pk}/update/", {
+            "driver": self.driver.pk, "van": self.van.pk, "drop_count": 1,
+        })
+        self.assertEqual(change.status_code, 302)
+        self.assertEqual(list(self.route.stops.values_list("position", flat=True)), [1])
+        self.assertFalse(Stop.objects.filter(pk=removed.pk).exists())
+        photo.refresh_from_db()
+        self.assertIsNone(photo.stop_id)
+        self.assertEqual((photo.removed_from_id, photo.removed_position), (self.route.id, 2))
+        self.assertEqual(photo.object_key, key)
+        self.assertTrue(LocalEvidence().verified(photo))
+        self.assertEqual(Photo.objects.get(pk=pending["id"]).state, Photo.State.CANCELLED)
+        event = Audit.objects.get(action="Route updated")
+        self.assertEqual(event.expires_at, expiration_for(self.shift.service_date))
+        self.assertIn("2 → 1 drops", event.detail)
+        admin_detail = self.client.get(f"/operations/routes/{self.route.pk}/")
+        self.assertContains(admin_detail, "Removed drop 02")
+        self.assertContains(admin_detail, "upload-submitted")
+
+        download = self.client.get("/operations/download/", {"date": self.shift.service_date.isoformat(), "route": self.route.name})
+        self.assertEqual(download.status_code, 200)
+        self.assertIn("attachment", download.headers["Content-Disposition"])
+        self.assertIn("no-store", download.headers["Cache-Control"])
+        with ZipFile(BytesIO(b"".join(download.streaming_content))) as archive:
+            root = f"{self.shift.service_date}/"
+            selected = f"{root}route-{self.route.id:04d}-main-route/"
+            elsewhere = f"{root}route-{another.id:04d}-also-on-this-date/"
+            self.assertIn(selected + "drops/01/", archive.namelist())
+            self.assertNotIn(selected + "drops/02/", archive.namelist())
+            self.assertIn(elsewhere + "drops/01/", archive.namelist())
+            self.assertEqual(archive.read(selected + f"removed-drops/02/{photo.id}.jpg"), self.content)
+            self.assertIsNone(archive.testzip())
+
+        self.client.force_login(self.driver)
+        self.assertEqual(self.register(pending).status_code, 404)
+        self.assertEqual(self.upload(evidence).json()["code"], "assignment")
+
+    def test_updating_one_route_moves_its_proof_and_keeps_the_other_route(self):
+        sibling = Route.objects.create(shift=self.shift, name="Remains with original driver")
+        Stop.objects.create(route=sibling, position=1, label="Sibling")
+        start = self.store("start")
+        proof = self.store()
+        pending = self.metadata()
+        self.assertEqual(self.register(pending).status_code, 201)
+        photo = Photo.objects.get(pk=proof["id"])
+        key = photo.object_key
+        self.client.force_login(self.admin)
+        self.assertEqual(self.client.post(f"/operations/routes/{self.route.pk}/update/", {
+            "driver": self.other_driver.pk, "van": self.van.pk, "drop_count": 2,
+        }).status_code, 302)
+        self.route.refresh_from_db()
+        sibling.refresh_from_db()
+        self.assertEqual(sibling.shift_id, self.shift.id)
+        self.assertEqual(self.route.shift.driver_id, self.other_driver.id)
+        self.assertEqual(list(self.route.stops.values_list("position", flat=True)), [1, 2])
+        photo.refresh_from_db()
+        self.assertEqual(photo.shift_id, self.route.shift_id)
+        self.assertEqual(photo.object_key, key)
+        self.assertTrue(LocalEvidence().verified(photo))
+        self.assertEqual(Photo.objects.get(pk=pending["id"]).state, Photo.State.CANCELLED)
+        self.assertContains(self.client.get(f"/operations/routes/{self.route.pk}/"), start["id"])
+        self.client.force_login(self.driver)
+        old_day = self.client.get("/api/driver/day/").json()
+        self.assertEqual([route["id"] for route in old_day["assignments"][0]["routes"]], [sibling.id])
+        self.assertEqual(self.register(self.metadata()).status_code, 404)
+        self.client.force_login(self.other_driver)
+        new_day = self.client.get("/api/driver/day/").json()
+        moved_route = new_day["assignments"][0]["routes"][0]
+        self.assertEqual((moved_route["id"], moved_route["stops"][0]["verified"]), (self.route.id, 1))
+
+    def test_a_pending_delivery_can_sync_after_van_change_for_the_same_driver(self):
+        Route.objects.create(shift=self.shift, name="Sibling route")
+        pending = self.metadata()
+        self.assertEqual(self.register(pending).status_code, 201)
+        self.client.force_login(self.admin)
+        self.assertEqual(self.client.post(f"/operations/routes/{self.route.pk}/update/", {
+            "driver": self.driver.pk, "van": self.other_van.pk, "drop_count": 1,
+        }).status_code, 302)
+        self.client.force_login(self.driver)
+        self.assertEqual(self.register(pending).status_code, 200)
+        self.assertEqual(self.upload(pending).status_code, 200)
+        self.assertEqual(len(self.client.get("/api/driver/day/").json()["assignments"]), 2)
+
+    def test_day_download_reports_unreadable_verified_photos(self):
+        evidence = self.store()
+        LocalEvidence().delete(Photo.objects.get(pk=evidence["id"]))
+        self.client.force_login(self.admin)
+        download = self.client.get("/operations/download/")
+        with ZipFile(BytesIO(b"".join(download.streaming_content))) as archive:
+            report = archive.read(f"{self.shift.service_date}/download-issues.txt").decode()
+            self.assertIn(f"{evidence['id']}.jpg", report)
+            self.assertFalse(any(member.endswith(".jpg") for member in archive.namelist()))
+            self.assertIsNone(archive.testzip())

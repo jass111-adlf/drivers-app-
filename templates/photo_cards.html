@@ -4,7 +4,7 @@
       {% if photo.state == 'verified' %}
       <a href="{% url 'photo-view' photo.id %}" target="_blank" rel="noopener"><img src="{% url 'photo-view' photo.id %}" alt="{{ photo.get_kind_display }} from {{ photo.van.code }}" loading="lazy" width="240" height="160"></a>
       {% endif %}
-      <div class="photo-caption"><strong>{{ photo.get_state_display }}</strong><small>{{ photo.uploader.label }} · {{ photo.created_at|date:"H:i" }}</small>{% if photo.issue %}<small>{{ photo.issue }}</small>{% endif %}</div>
+      <div class="photo-caption">{% if photo.state == 'cancelled' %}<strong>Cancelled</strong>{% elif photo.state == 'replaced' %}<strong>{{ photo.get_state_display }}</strong>{% else %}<span class="pill upload-{{ photo.upload_status }}">{{ photo.upload_status.label }}</span>{% endif %}<small>{{ photo.uploader.label }} · {{ photo.created_at|date:"H:i" }}</small>{% if photo.issue %}<small>{{ photo.issue }}</small>{% endif %}</div>
     </article>
   {% empty %}<p class="muted">No photos received.</p>{% endfor %}
 </div>

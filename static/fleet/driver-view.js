@@ -50,13 +50,20 @@ function camera(target, capture, disabled) {
 }
 
 function matchesTarget(photo, target) {
-  return photo.shift === target.shift && photo.kind === target.kind && photo.stop === target.stop
-    && photo.revision === target.revision;
+  return photo.kind === target.kind && (photo.kind === "delivery"
+    ? photo.stop === target.stop
+    : photo.shift === target.shift && photo.revision === target.revision);
+}
+
+function hasPendingProof(captures, shift, route) {
+  const dropIds = new Set(route.stops.map((stop) => stop.id));
+  return captures.some((photo) => photo.kind === "delivery" ? dropIds.has(photo.stop)
+    : photo.shift === shift.id && photo.revision === shift.inspection_revision);
 }
 
 function renderTarget(context, shift, kind, counts, stop, route, captureAllowed) {
   const {report, captures, capture, busy} = context;
-  const name = stop ? stop.label : kind === "start" ? "Start inspection" : "End inspection";
+  const name = stop ? "Drop " + String(stop.position).padStart(2, "0") : kind === "start" ? "Start inspection" : "End inspection";
   const target = {
     shift: shift.id, date: shift.date, expiresAt: shift.expires_at,
     kind, label: name, stop: stop?.id ?? null, route: route?.id ?? null,
@@ -66,13 +73,7 @@ function renderTarget(context, shift, kind, counts, stop, route, captureAllowed)
   const complete = counts.verified >= report.required[kind] && !counts.missing;
   const section = element(stop ? "div" : "section", stop ? "driver-stop" : "panel driver-inspection");
   const text = element("div", "capture-text");
-  if (stop) {
-    const title = element("div", "stop-title");
-    title.append(element("span", "stop-position", String(stop.position).padStart(2, "0")), element("h3", "", name));
-    text.append(title);
-  } else {
-    text.append(element("h2", "", name));
-  }
+  text.append(element(stop ? "h3" : "h2", "", name));
   const requirements = counts.verified + "/" + report.required[kind] + " required verified";
   const status = queued ? " · " + queued + " on this device" : counts.failed ? " · Upload failed" : counts.pending ? " · Pending at server" : "";
   text.append(element("p", complete ? "good-text" : "muted", requirements + status));
@@ -107,8 +108,7 @@ function renderRoute(context, shift, route, opened) {
   routePanel.append(details);
   if (!route.submitted) {
     const footer = element("div", "driver-route-footer");
-    const routePending = context.captures.some((photo) => photo.shift === shift.id
-      && (photo.route === route.id || (photo.kind !== "delivery" && photo.revision === shift.inspection_revision)));
+    const routePending = hasPendingProof(context.captures, shift, route);
     const submit = element("button", "button primary", "Submit route");
     submit.type = "button";
     submit.disabled = !context.live || !route.ready || routePending || context.busy;
@@ -125,7 +125,8 @@ function renderRoute(context, shift, route, opened) {
 }
 
 function dayStatus(report, live, captures) {
-  const handlesPending = captures.some((photo) => photo.date === report.date);
+  const handlesPending = report.assignments.some((shift) => shift.date === report.date
+    && shift.routes.some((route) => hasPendingProof(captures, shift, route)));
   if (!live) return ["Offline", "Connect to the internet to verify your uploads.", "ready"];
   if (handlesPending) return ["Uploads pending", "Keep the app open and connect to the internet to sync your photos.", "ready"];
   const statuses = {
@@ -149,12 +150,14 @@ export function renderDay(context) {
   if (panel.querySelector("details")) openDetails.add("initialised");
   const contents = document.createDocumentFragment();
   const [label, guidance, tone] = dayStatus(report, live, captures);
-  const current = report.assignments.find((shift) => shift.date === report.date);
+  const current = report.assignments.filter((shift) => shift.date === report.date);
   const hero = element("header", "driver-hero");
-  hero.append(element("p", "driver-date", formatDate(report.date)), element("h1", "", current ? current.van : "Today’s assignment"));
-  if (current) {
-    const drops = current.routes.reduce((total, route) => total + route.total, 0);
-    hero.append(element("p", "driver-van-meta", current.registration + " · " + drops + " assigned drops"));
+  const title = current.length === 1 ? current[0].van : "Today’s assignments";
+  hero.append(element("p", "driver-date", formatDate(report.date)), element("h1", "", title));
+  if (current.length) {
+    const drops = current.flatMap((shift) => shift.routes).reduce((total, route) => total + route.total, 0);
+    const vehicle = current.length === 1 ? current[0].registration : current.length + " vans";
+    hero.append(element("p", "driver-van-meta", vehicle + " · " + drops + " assigned drops"));
   }
   const daySummary = element("div", "day-summary");
   daySummary.append(element("span", "pill " + tone, label), element("p", "", guidance));
@@ -167,6 +170,8 @@ export function renderDay(context) {
     const captureInspection = canCapture && shift.routes.some((route) => !route.submitted);
     if (shift.date !== report.date) {
       group.append(element("h2", "earlier-heading", formatDate(shift.date) + " · " + shift.van));
+    } else if (current.length > 1) {
+      group.append(element("h2", "earlier-heading", shift.van + " · " + shift.registration));
     }
     group.append(renderTarget(context, shift, "start", shift.start, null, null, captureInspection));
     for (const route of shift.routes) group.append(renderRoute({...context, canCapture}, shift, route, openDetails));

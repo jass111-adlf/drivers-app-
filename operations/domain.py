@@ -6,11 +6,11 @@ from zoneinfo import ZoneInfo
 from django.conf import settings
 from django.utils import timezone
 
-from .models import Audit, Photo
+from .models import Audit, Photo, UploadStatus
 from .storage import evidence_store
 
 MINIMUM = {"start": 5, "delivery": 2, "end": 5}
-MAXIMUM = {"start": 5, "delivery": 3, "end": 5}
+MAXIMUM = {"start": 5, "delivery": 5, "end": 5}
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 ACTIVE_ATTEMPTS = {Photo.State.PENDING, Photo.State.FAILED}
 
@@ -28,7 +28,9 @@ def audit(actor, action, detail, shift=None):
 
 
 def active_photo(photo, shift):
-    return photo.kind == Photo.Kind.DELIVERY or photo.inspection_revision == shift.inspection_revision
+    if photo.kind == Photo.Kind.DELIVERY:
+        return photo.stop_id is not None
+    return photo.inspection_revision == shift.inspection_revision
 
 
 def photo_counts(photos):
@@ -39,6 +41,14 @@ def photo_counts(photos):
     return {"verified": verified, "pending": pending, "failed": failed, "missing": missing}
 
 
+def upload_status(counts, complete):
+    if counts["pending"] or counts["failed"] or counts["missing"]:
+        return UploadStatus.ATTEMPTED
+    if complete:
+        return UploadStatus.SUBMITTED
+    return UploadStatus.ATTEMPTED if counts["verified"] else UploadStatus.UNATTEMPTED
+
+
 def split_photos(photos, shift):
     by_target = {}
     for photo in photos:
@@ -47,9 +57,30 @@ def split_photos(photos, shift):
     return by_target
 
 
+def archived_route_evidence(route):
+    older_inspections = {}
+    removed_drops = {}
+    for photo in route.shift.photos.all():
+        if photo.removed_from_id == route.pk:
+            removed_drops.setdefault(photo.removed_position, []).append(photo)
+        elif photo.kind != Photo.Kind.DELIVERY and not active_photo(photo, route.shift):
+            older_inspections[photo.pk] = photo
+    for history in route.inspection_archive.all():
+        if history.shift.expires_at <= timezone.now():
+            continue
+        for photo in history.shift.photos.all():
+            if (
+                photo.kind != Photo.Kind.DELIVERY and photo.verified_at
+                and photo.verified_at <= history.captured_through
+                and (history.shift_id != route.shift_id or not active_photo(photo, route.shift))
+            ):
+                older_inspections[photo.pk] = photo
+    return list(older_inspections.values()), sorted(removed_drops.items())
+
+
 def route_summary(route, by_target):
     stops = [{
-        "id": stop.id, "position": stop.position, "label": stop.label,
+        "id": stop.id, "position": stop.position, "label": f"{stop.position:02d}",
         **photo_counts(by_target.get(("delivery", stop.id), [])),
     } for stop in route.stops.all()]
     start = photo_counts(by_target.get(("start", None), []))
@@ -67,6 +98,7 @@ def route_summary(route, by_target):
     return {
         "id": route.pk, "name": route.name, "instructions": route.instructions,
         "status": status, "submitted": bool(route.submitted_at), "ready": ready,
+        "upload_status": upload_status(counts, ready),
         "stops": stops, "complete": complete, "total": len(stops),
         "start": start, "end": end, **counts,
     }

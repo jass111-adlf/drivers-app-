@@ -78,7 +78,7 @@ def shift_payload(shift):
 def day(request):
     today = timezone.localdate()
     shifts = list(
-        Shift.objects.filter(driver=request.user, expires_at__gt=timezone.now(), service_date__lte=today)
+        Shift.objects.filter(driver=request.user, expires_at__gt=timezone.now(), service_date__lte=today, routes__isnull=False)
         .filter(Q(service_date=today) | Q(routes__submitted_at__isnull=True))
         .distinct().select_related("van")
         .prefetch_related("routes__stops", "photos").order_by("-service_date")
@@ -186,6 +186,12 @@ def register(request):
     try:
         uid, shift_id, kind, stop_id, revision, sha, size = parse_registration(request)
         with transaction.atomic():
+            if stop_id is not None:
+                # A retained drop keeps its identity when an administrator moves its route.
+                current_shift = Stop.objects.filter(pk=stop_id, route__shift__driver=request.user).values_list("route__shift_id", flat=True).first()
+                if current_shift is None:
+                    fail("This drop was removed or reassigned to another driver.", "assignment", 404)
+                shift_id = current_shift
             shift = locked_shift(request, shift_id)
             stop = None
             if stop_id is not None:
@@ -213,7 +219,7 @@ def register(request):
             target = target_photos(shift, kind, stop)
             if target.filter(state=Photo.State.VERIFIED).count() >= MAXIMUM[kind]:
                 fail("This section has the maximum number of verified photos.", "limit")
-            if target.filter(state__in=[Photo.State.PENDING, Photo.State.FAILED]).count() >= MAXIMUM[kind]:
+            if target.filter(state__in=[Photo.State.VERIFIED, Photo.State.PENDING, Photo.State.FAILED]).count() >= MAXIMUM[kind]:
                 fail("There are already photos awaiting upload for this section. Retry those uploads first.", "limit")
             Photo.objects.create(
                 pk=uid, shift=shift, stop=stop, van=shift.van, uploader=request.user, kind=kind,
@@ -260,6 +266,8 @@ def upload(request, uid):
             photo = shift.photos.select_related("stop__route").filter(pk=uid, uploader=request.user).first()
             if not photo or photo.state in {Photo.State.CANCELLED, Photo.State.REPLACED}:
                 fail("This upload was closed. Contact your administrator.", "assignment")
+            if photo.kind == Photo.Kind.DELIVERY and photo.stop_id is None:
+                fail("This drop was removed from the route.", "assignment")
             if photo.kind != Photo.Kind.DELIVERY and photo.inspection_revision != shift.inspection_revision:
                 fail("The van assignment changed. Capture a new inspection for the current van.", "vehicle_changed")
             already_saved = receipt_if_stored(photo)
@@ -305,7 +313,9 @@ def submit(request, pk):
     try:
         with transaction.atomic():
             shift = locked_shift(request, route.shift_id)
-            route = shift.routes.prefetch_related("stops").get(pk=pk)
+            route = shift.routes.prefetch_related("stops").filter(pk=pk).first()
+            if route is None:
+                fail("The route assignment changed. Refresh your assigned routes.", "assignment", 404)
             targets = split_photos(shift.photos.all(), shift)
             summary = route_summary(route, targets)
             if not summary["ready"]:

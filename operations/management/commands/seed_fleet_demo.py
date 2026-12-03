@@ -37,30 +37,28 @@ class Command(BaseCommand):
             sam = self.account("sam", "Sam", "Rao", None)
             nia = self.account("nia", "Nia", "Das", None)
             examples = [
-                (casey, "VAN-104", "North Loop", ["Maple Market", "Northgate Stores", "Parkside Foods"], "progress"),
-                (riley, "VAN-108", "Riverside", ["Riverfront Goods", "Wharf Market", "Canal Supply", "Harbour Foods"], "submitted"),
-                (dev, "VAN-112", "Central Market", ["City Wholesale", "Market Street", "Crossroads Foods", "Central Supply", "Station Market"], "ready"),
-                (jo, "VAN-116", "East Corridor", ["Eastpoint Foods", "Elm Street Market", "Greenway Stores"], "pending"),
-                (sam, "VAN-120", "West Industrial", ["Westgate Foods", "Foundry Distribution", "Cedar Wholesale", "Mill Market"], "scheduled"),
-                (nia, "VAN-124", "South Estate", ["South Street Stores", "Estate Market", "Pine Goods"], "failed"),
+                (casey, "VAN-104", "North Loop", 3, "progress"),
+                (riley, "VAN-108", "Riverside", 4, "submitted"),
+                (dev, "VAN-112", "Central Market", 5, "ready"),
+                (jo, "VAN-116", "East Corridor", 3, "pending"),
+                (sam, "VAN-120", "West Industrial", 4, "scheduled"),
+                (nia, "VAN-124", "South Estate", 3, "failed"),
             ]
-            for index, (driver, code, name, labels, state) in enumerate(examples, start=1):
+            for index, (driver, code, name, count, state) in enumerate(examples, start=1):
                 van = Van.objects.create(code=code, registration=f"MH 12 FL {2100 + index}")
-                self.route(admin, today, driver, van, name, labels, state)
+                self.route(admin, today, driver, van, name, count, state)
             self.route(admin, today - timedelta(days=1), casey, Van.objects.get(code="VAN-104"),
-                       "North Loop", ["Maple Market", "Northgate Stores"], "submitted")
+                       "North Loop", 2, "submitted")
         self.stdout.write("Demo ready. Sign-in usernames are dispatcher and driver.")
 
     @staticmethod
     def account(username, first, last, password, role=Account.Role.DRIVER):
         return Account.objects.create_user(username=username, first_name=first, last_name=last, password=password, role=role)
 
-    def route(self, admin, day, driver, van, name, labels, state):
+    def route(self, admin, day, driver, van, name, count, state):
         shift = Shift.objects.create(service_date=day, expires_at=expiration_for(day), driver=driver, van=van)
-        route = Route.objects.create(
-            shift=shift, name=name, instructions="Use the receiving entrance. Capture the delivered goods and the delivery location.",
-        )
-        stops = [Stop.objects.create(route=route, position=index, label=label) for index, label in enumerate(labels, start=1)]
+        route = Route.objects.create(shift=shift, name=name)
+        stops = [Stop.objects.create(route=route, position=position, label=f"{position:02d}") for position in range(1, count + 1)]
         audit(admin, "Route assigned", f"{name} · {driver.label} · {van.code} · {len(stops)} drops", shift)
         if state in {"progress", "ready", "submitted"}:
             for view in ("Front", "Rear", "Left", "Right", "Interior"):
