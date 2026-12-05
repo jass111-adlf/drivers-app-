@@ -2,6 +2,7 @@ import logging
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from pathlib import Path
 
 from django.conf import settings
 from django.contrib.sessions.models import Session
@@ -21,13 +22,17 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument("--apply", action="store_true", help="Permanently delete expired data.")
         parser.add_argument("--watch", action="store_true", help="Keep scanning once per minute.")
+        parser.add_argument("--heartbeat-file", type=Path, help="Touch this file after each successful scan.")
 
     def handle(self, *args, **options):
         if options["watch"] and not options["apply"]:
             raise CommandError("--watch requires --apply.")
+        heartbeat = options["heartbeat_file"]
         while True:
             try:
                 self.expire(options["apply"])
+                if heartbeat and options["apply"]:
+                    heartbeat.touch()
             except Exception:
                 if not options["watch"]:
                     raise

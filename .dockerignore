@@ -1,0 +1,16 @@
+*
+!requirements.txt
+!manage.py
+!fleet/
+!fleet/**
+!operations/
+!operations/**
+!static/
+!static/**
+!templates/
+!templates/**
+!deploy/
+deploy/*
+!deploy/healthcheck.py
+**/__pycache__/
+**/*.pyc

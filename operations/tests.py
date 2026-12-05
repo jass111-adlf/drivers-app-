@@ -10,6 +10,7 @@ from zipfile import ZipFile
 
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import DatabaseError
 from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 from PIL import Image
@@ -17,6 +18,17 @@ from PIL import Image
 from .domain import audit, expiration_for
 from .models import Account, Audit, Photo, Route, Shift, Stop, Van
 from .storage import LocalEvidence, StorageUnavailable
+
+
+class DeploymentHealthTest(TestCase):
+    def test_health_response_detects_database_outage_without_exposing_details(self):
+        response = self.client.get("/healthz/")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("no-store", response.headers["Cache-Control"])
+        with patch("operations.http.connection.cursor", side_effect=DatabaseError("Private connection details")):
+            response = self.client.get("/healthz/")
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.content, b"unavailable\n")
 
 
 class FleetWorkflowTest(TestCase):

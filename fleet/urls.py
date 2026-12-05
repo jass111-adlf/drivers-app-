@@ -1,9 +1,11 @@
 from django.urls import path
 
 from operations import accounts, views_admin as admin, views_driver as driver
+from operations.http import health
 
 urlpatterns = [
     path("", accounts.home, name="home"),
+    path("healthz/", health, name="health"),
     path("login/", accounts.sign_in, name="login"),
     path("logout/", accounts.sign_out, name="logout"),
     path("operations/", admin.dashboard, name="dashboard"),

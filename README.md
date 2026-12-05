@@ -73,6 +73,8 @@ On an iPhone, open the driver workspace in Safari and use **Share → Add to Hom
 
 ## Production configuration
 
+For the production procedure, including AWS, DNS, secrets and other container hosts, see [Deploy Fleet Dispatch](DEPLOYMENT.md).
+
 Use PostgreSQL, a private general-purpose AWS S3 bucket, and an HTTPS reverse proxy. The demo stores its objects on the local filesystem for review. Database rows record the evidence and its verification state. Photo bytes live separately in the private evidence store and are streamed only through the administrator endpoint.
 
 | Setting | Value |

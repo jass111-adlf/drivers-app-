@@ -1,0 +1,118 @@
+name: fleet-dispatch
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-app: &app
+  image: fleet-dispatch:${FLEET_RELEASE:?Set FLEET_RELEASE to the source commit}
+  restart: unless-stopped
+  read_only: true
+  tmpfs:
+    - /tmp
+  security_opt:
+    - no-new-privileges:true
+  logging: *logging
+  environment:
+    FLEET_SECRET_KEY: ${FLEET_SECRET_KEY:?Set a deployment secret}
+    FLEET_ALLOWED_HOSTS: ${FLEET_DOMAIN:?Set the public HTTPS hostname}
+    FLEET_TRUSTED_ORIGINS: https://${FLEET_DOMAIN}
+    FLEET_TRUST_PROXY: "1"
+    FLEET_TIME_ZONE: ${FLEET_TIME_ZONE:?Confirm the IANA assignment time zone}
+    DATABASE_URL: postgresql://fleet:${FLEET_DATABASE_PASSWORD:?Set the application database password}@db:5432/fleet
+    FLEET_DATABASE_SSLMODE: disable
+    FLEET_EVIDENCE_BUCKET: ${FLEET_EVIDENCE_BUCKET:?Set the dedicated private S3 bucket}
+    AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:?Set the S3 bucket region}
+    AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+    AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+    AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
+  networks:
+    - database
+    - edge
+
+services:
+  db:
+    image: postgres:17-bookworm
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      POSTGRES_DB: fleet
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${FLEET_POSTGRES_PASSWORD:?Set the database administrator password}
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+      FLEET_DATABASE_PASSWORD: ${FLEET_DATABASE_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./deploy/init-db.sh:/docker-entrypoint-initdb.d/fleet.sh:ro
+    networks:
+      - database
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "fleet", "-d", "fleet"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  release:
+    <<: *app
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["sh", "-ec", "python manage.py migrate --noinput && exec python manage.py check_deployment"]
+
+  web:
+    <<: *app
+    build: .
+    depends_on:
+      release:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "deploy/healthcheck.py", "web"]
+      interval: 15s
+      timeout: 6s
+      retries: 4
+      start_period: 10s
+
+  retention:
+    <<: *app
+    depends_on:
+      release:
+        condition: service_completed_successfully
+    command: ["python", "manage.py", "expire_operations", "--apply", "--watch", "--heartbeat-file", "/tmp/fleet-retention.alive"]
+    healthcheck:
+      test: ["CMD", "python", "deploy/healthcheck.py", "retention", "/tmp/fleet-retention.alive"]
+      interval: 30s
+      timeout: 5s
+      retries: 2
+      start_period: 90s
+
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    logging: *logging
+    depends_on:
+      web:
+        condition: service_healthy
+    environment:
+      FLEET_DOMAIN: ${FLEET_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - edge
+
+networks:
+  database:
+    internal: true
+  edge:
+
+volumes:
+  postgres_data:
+  caddy_data:
+  caddy_config:

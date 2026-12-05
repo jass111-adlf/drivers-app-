@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+psql --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" --set ON_ERROR_STOP=1 <<'SQL'
+\getenv app_password FLEET_DATABASE_PASSWORD
+CREATE ROLE fleet LOGIN PASSWORD :'app_password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
+ALTER DATABASE fleet OWNER TO fleet;
+SQL
